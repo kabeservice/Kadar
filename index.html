@@ -4,8 +4,6 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <style>
 :root{--bg:#f3f5fa;--card:#fff;--ink:#18213d;--mut:#66708c;--line:#dbe0ee;--ac:#2b3f9e;--late:#b45309}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#10142a;--card:#1a2040;--ink:#eef0fa;--mut:#9aa3c4;--line:#313a66;--ac:#7d90ee;--late:#f5a94b}}
@@ -18,6 +16,8 @@ input[type=number]{width:72px}small{color:var(--mut)}.late{color:var(--late);fon
 table{width:100%;border-collapse:collapse}td,th{padding:6px 3px;border-bottom:1px solid var(--line);text-align:left}
 nav{display:flex;gap:6px;overflow-x:auto}
 </style></head><body><div id="app"></div>
+<button id="install" hidden style="width:100%;margin-top:12px">Install app</button>
+<small>v6</small>
 <script>
 // Firebase project shared by all phones
 const FB={apiKey:"AIzaSyDeGiO9j270EUj_GQ3xe6u2lZKhxEtSvlg",authDomain:"edu26-4ce85.firebaseapp.com",projectId:"edu26-4ce85",
@@ -31,22 +31,35 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 let err='',db={items:{},sales:{},cfg:{}},fs,me=null,tab='sell',day=biz(),shown=biz();
 
 function put(col,id,v){db[col][id]=v;
-  if(fs)fs.collection('stk_'+col).doc(id).set(v).catch(e=>alert('Not saved: '+e.message));
+  if(fs)F.setDoc(F.doc(fs,'stk_'+col,id),v).catch(e=>alert('Not saved: '+e.message));
   else try{localStorage.setItem('stk',JSON.stringify(db))}catch(e){alert('This phone cannot save data for a file opened this way. It will be lost when closed.')}}
 function seed(col){
   if(col=='cfg'&&!db.cfg.main)put('cfg','main',{users:{},since:biz()});
   if(col=='items'&&!Object.keys(db.items).length)NAMES.forEach((n,i)=>put('items','i'+i,{name:n,added:0,n:i}));}
 const stops=[];
+// Asks Firestore directly, to get the reason the live connection gives no answer
+async function diagnose(){let m;
+  try{const r=await fetch('https://firestore.googleapis.com/v1/projects/'+FB.projectId+'/databases/'+DB+'/documents/stk_cfg/main?key='+FB.apiKey,{signal:AbortSignal.timeout(20000)});
+    const j=await r.json(),x=j.error;
+    m=!x||/^Document .*not found/.test(x.message)?'The server answers, but the live connection fails. Close other tabs of this app and reload.':'Server says: '+x.status+'. '+x.message;}
+  catch(e){m='This phone cannot reach firestore.googleapis.com ('+e.name+'). Try Wi-Fi, or turn off VPN and data saver.';}
+  if(fs&&!db.cfg.main){err=m;render();}}
 function useLocal(){stops.forEach(f=>f());fs=null;err='';db={items:{},sales:{},cfg:{}};
   try{db=JSON.parse(localStorage.getItem('stk'))||db}catch(e){}seed('cfg');seed('items');render();}
-if(FB&&window.firebase){firebase.initializeApp(FB);fs=firebase.firestore();
-  if(!location.protocol.startsWith('http'))fs.settings({experimentalForceLongPolling:true});if(location.protocol.startsWith('http'))fs.enablePersistence().catch(()=>{});
-  setTimeout(()=>{if(!db.cfg.main){err=err||(location.protocol.startsWith('http')?'No answer from the server. Check the internet connection.':'No answer from the server while opened as a file.');render();}},10000);
-  ['items','sales','cfg'].forEach(c=>stops.push(fs.collection('stk_'+c).onSnapshot({includeMetadataChanges:true},q=>{
+// The database ID in this project is "default" (without brackets)
+const DB='default',SDK='https://www.gstatic.com/firebasejs/10.12.2/';
+let F;
+async function connect(){
+  try{const [A,M]=await Promise.all([import(SDK+'firebase-app.js'),import(SDK+'firebase-firestore.js')]);
+    if(!FB)return;F=M;const set={experimentalForceLongPolling:true};
+    if(location.protocol.startsWith('http'))set.localCache=F.persistentLocalCache({tabManager:F.persistentMultipleTabManager()});
+    fs=F.initializeFirestore(A.initializeApp(FB),set,DB);}
+  catch(e){err='Could not load Firebase: '+e.message;render();return;}
+  setTimeout(()=>{if(!db.cfg.main&&fs)diagnose();},10000);
+  ['items','sales','cfg'].forEach(c=>stops.push(F.onSnapshot(F.collection(fs,'stk_'+c),{includeMetadataChanges:true},q=>{
     db[c]={};q.forEach(d=>db[c][d.id]=d.data());if(!q.metadata.fromCache)seed(c);
     if(document.activeElement.tagName!='INPUT')render();},e=>{err=e.code+': '+e.message;if(me)alert(err);else render();})));}
-else if(FB)err='Could not load Firebase. Check the internet connection.';
-else useLocal();
+if(FB)connect();else useLocal();
 
 const items=()=>Object.entries(db.items).sort((a,b)=>a[1].n-b[1].n);
 const sales=()=>Object.entries(db.sales).filter(([,s])=>db.items[s.item]).sort((a,b)=>a[1].t-b[1].t);
@@ -132,5 +145,9 @@ function render(){
 // At 06:00 the finished day appears in Reports and locks
 setInterval(()=>{if(biz()!=shown){if(day==shown)day=biz();shown=biz();render();}},30000);
 render();
+let ask;const ib=document.getElementById('install');
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e;ib.hidden=false;});
+ib.onclick=async()=>{ib.hidden=true;ask.prompt();await ask.userChoice;};
+addEventListener('appinstalled',()=>ib.hidden=true);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 </script></body></html>
