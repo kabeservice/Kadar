@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Daily Sales</title>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#2b3f9e"><link rel="apple-touch-icon" href="icon-192.png">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<style>
+:root{--bg:#f3f5fa;--card:#fff;--ink:#18213d;--mut:#66708c;--line:#dbe0ee;--ac:#2b3f9e;--late:#b45309}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#10142a;--card:#1a2040;--ink:#eef0fa;--mut:#9aa3c4;--line:#313a66;--ac:#7d90ee;--late:#f5a94b}}
+body{margin:0 auto;max-width:640px;padding:12px;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+.c{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0}
+.r{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+button,input,select{font:inherit;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{background:var(--ac);border-color:var(--ac);color:#fff}button.s{background:none;color:var(--ink);border-color:var(--line)}
+input[type=number]{width:72px}small{color:var(--mut)}.late{color:var(--late);font-weight:600}
+table{width:100%;border-collapse:collapse}td,th{padding:6px 3px;border-bottom:1px solid var(--line);text-align:left}
+nav{display:flex;gap:6px;overflow-x:auto}
+</style></head><body><div id="app"></div>
+<script>
+// Firebase project shared by all phones
+const FB={apiKey:"AIzaSyDeGiO9j270EUj_GQ3xe6u2lZKhxEtSvlg",authDomain:"edu26-4ce85.firebaseapp.com",projectId:"edu26-4ce85",
+  storageBucket:"edu26-4ce85.firebasestorage.app",messagingSenderId:"59206711808",appId:"1:59206711808:web:b7bfb28f11570d8e56f6e5"};
+const START=6; // business day starts and closes at 06:00 device time
+const NAMES=['Karaas yare','Karaas weyne','Shiid cadi','Shiid cafari','Shiid soie','Shiid iyo shalmad','Shalmaad jiijiid','Shalmaad safi','Shalmaad cadi','Shalmaad soie','Kalsoon ciyaal','Suutif','Shandad yar','Shandad wastani'];
+const $=i=>document.getElementById(i), esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const biz=(t=Date.now())=>iso(new Date(t-START*36e5));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+let err='',db={items:{},sales:{},cfg:{}},fs,me=null,tab='sell',day=biz(),shown=biz();
+
+function put(col,id,v){db[col][id]=v;
+  if(fs)fs.collection('stk_'+col).doc(id).set(v).catch(e=>alert('Not saved: '+e.message));
+  else try{localStorage.setItem('stk',JSON.stringify(db))}catch(e){alert('This phone cannot save data for a file opened this way. It will be lost when closed.')}}
+function seed(col){
+  if(col=='cfg'&&!db.cfg.main)put('cfg','main',{users:{},since:biz()});
+  if(col=='items'&&!Object.keys(db.items).length)NAMES.forEach((n,i)=>put('items','i'+i,{name:n,added:0,n:i}));}
+const stops=[];
+function useLocal(){stops.forEach(f=>f());fs=null;err='';db={items:{},sales:{},cfg:{}};
+  try{db=JSON.parse(localStorage.getItem('stk'))||db}catch(e){}seed('cfg');seed('items');render();}
+if(FB&&window.firebase){firebase.initializeApp(FB);fs=firebase.firestore();
+  if(!location.protocol.startsWith('http'))fs.settings({experimentalForceLongPolling:true});if(location.protocol.startsWith('http'))fs.enablePersistence().catch(()=>{});
+  setTimeout(()=>{if(!db.cfg.main){err=err||(location.protocol.startsWith('http')?'No answer from the server. Check the internet connection.':'No answer from the server while opened as a file.');render();}},10000);
+  ['items','sales','cfg'].forEach(c=>stops.push(fs.collection('stk_'+c).onSnapshot({includeMetadataChanges:true},q=>{
+    db[c]={};q.forEach(d=>db[c][d.id]=d.data());if(!q.metadata.fromCache)seed(c);
+    if(document.activeElement.tagName!='INPUT')render();},e=>{err=e.code+': '+e.message;if(me)alert(err);else render();})));}
+else if(FB)err='Could not load Firebase. Check the internet connection.';
+else useLocal();
+
+const items=()=>Object.entries(db.items).sort((a,b)=>a[1].n-b[1].n);
+const sales=()=>Object.entries(db.sales).filter(([,s])=>db.items[s.item]).sort((a,b)=>a[1].t-b[1].t);
+const ok=s=>s.status=='ok';
+const left=id=>db.items[id].added-sales().reduce((n,[,s])=>n+(ok(s)&&s.item==id?s.qty:0),0);
+// A past day locks only if something was reported during that day
+const locked=d=>d<biz()&&sales().some(([,s])=>s.d==d&&biz(s.t)==d);
+const stamp=t=>new Date(t).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+const kind=s=>s.req?'Correction':biz(s.t)!=s.d?'Entered later':'';
+
+const users=()=>db.cfg.main?.users||{};
+function enter(id){me={id,...users()[id]};tab='sell';render();}
+function login(){const p=$('pin').value,u=Object.entries(users()).find(([,u])=>u.pin==p);
+  if(u)enter(u[0]);else alert('Wrong PIN');}
+// Creates the first admin, or a cashier when the admin is signed in
+function addUser(role){const name=$('un').value.trim(),pin=$('up').value;
+  if(!name||!/^\d{4,}$/.test(pin))return alert('Enter a name and a PIN of 4 or more digits');
+  if(Object.values(users()).some(u=>u.pin==pin))return alert('Choose a different PIN');
+  if(role=='admin'&&Object.keys(users()).length)return render();
+  const id=uid();put('cfg','main',{...db.cfg.main,users:{...users(),[id]:{name,role,pin}}});
+  if(role=='admin')enter(id);else render();}
+function removeUser(id){if(!confirm('Remove '+users()[id].name+'?'))return;
+  const u={...users()};delete u[id];put('cfg','main',{...db.cfg.main,users:u});render();}
+function myPin(){const pin=$('mp').value;
+  if(!/^\d{4,}$/.test(pin)||Object.values(users()).some(u=>u.pin==pin))return alert('Use a new PIN of 4 or more digits');
+  put('cfg','main',{...db.cfg.main,users:{...users(),[me.id]:{...users()[me.id],pin}}});alert('PIN changed');render();}
+function sell(id){const q=+$('q_'+id).value,d=day;
+  if(!Number.isInteger(q)||q<1)return alert('Enter a whole quantity');
+  if(d>biz())return alert('That day has not started');
+  const req=locked(d);
+  if(q>left(id))return alert('Only '+left(id)+' in stock');
+  if(!confirm((req?'Send correction request: ':'Report sale: ')+q+' × '+db.items[id].name+' for '+d+'?'))return;
+  put('sales',uid(),{item:id,qty:q,d,t:Date.now(),by:me.name,req,status:req?'pending':'ok'});render();}
+function decide(k,yes){const s=db.sales[k];
+  if(yes&&s.qty>left(s.item))return alert('Not enough stock. Add stock first.');
+  put('sales',k,{...s,status:yes?'ok':'no',decided:Date.now()});render();}
+function stock(id){const q=+$('s_'+id).value,i=db.items[id];
+  if(!Number.isInteger(q)||!q)return;
+  if(left(id)+q<0)return alert('Stock cannot go below zero');
+  put('items',id,{...i,added:i.added+q});render();}
+function addItem(){const n=$('new').value.trim();if(!n)return;
+  put('items',uid(),{name:n,added:0,n:Date.now()});render();}
+function rows(d){return sales().filter(([,s])=>s.d==d&&ok(s)).map(([,s])=>({late:!!kind(s),
+  c:[db.items[s.item].name,s.qty,stamp(s.t),s.by,kind(s)]}));}
+function totals(d){const m={};rows(d).forEach(r=>m[r.c[0]]=(m[r.c[0]]||0)+r.c[1]);return Object.entries(m);}
+const HEAD=['Item','Qty','Reported','By','Note'];
+function xlsx(d){const w=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet([['Item','Total sold'],...totals(d)]),'Recap');
+  XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet([HEAD,...rows(d).map(r=>r.c)]),'Details');
+  XLSX.writeFile(w,'sales-'+d+'.xlsx');}
+function pdf(d){const p=new jspdf.jsPDF(),r=rows(d);p.text('Sales report '+d,14,15);
+  p.autoTable({startY:20,head:[['Item','Total sold']],body:totals(d)});
+  p.autoTable({startY:p.lastAutoTable.finalY+8,head:[HEAD],body:r.map(x=>x.c),
+    didParseCell:h=>{if(h.section=='body'&&r[h.row.index].late)h.cell.styles.textColor=[180,83,9]}});
+  p.save('sales-'+d+'.pdf');}
+function png(d){const L=[['Sales report '+d],['TOTALS'],...totals(d).map(t=>[t[0]+': '+t[1]]),['DETAILS'],
+  ...rows(d).map(r=>[r.c.join('  |  '),r.late])];
+  const c=document.createElement('canvas');c.width=900;c.height=L.length*32+40;const x=c.getContext('2d');
+  x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.font='20px sans-serif';
+  L.forEach((l,i)=>{x.fillStyle=l[1]?'#b45309':'#18213d';x.fillText(l[0],20,40+i*32,860)});
+  const a=document.createElement('a');a.href=c.toDataURL();a.download='sales-'+d+'.png';a.click();}
+
+function render(){
+  if(me&&!users()[me.id])me=null;
+  const userForm=(role,label)=>`<div class="c r"><input id="un" placeholder="Name"><input id="up" type="password" inputmode="numeric" placeholder="PIN, 4+ digits"><button onclick="addUser('${role}')">${label}</button></div>`;
+  if(!me){$('app').innerHTML='<h2>Daily Sales</h2>'+(!db.cfg.main?'<p>'+esc(err||'Connecting…')+'</p>'+(err?'<button onclick="useLocal()">Use on this phone only</button>':''):!Object.keys(users()).length?'<p>Set up the admin account.</p>'+userForm('admin','Create admin'):`<div class="c r"><input id="pin" type="password" inputmode="numeric" placeholder="PIN" onkeydown="if(event.key=='Enter')login()"><button onclick="login()">Sign in</button></div>`);return;}
+  const adm=me.role=='admin',pend=sales().filter(([,s])=>s.status=='pending');
+  const tabs={sell:'Sell',report:'Reports',requests:'Requests'+(pend.length?' ('+pend.length+')':''),...(adm&&{stock:'Manage'})};
+  let h=`<div class="r"><b>${esc(me.name)}</b><button class="s" onclick="me=null;render()">Sign out</button></div><nav>${Object.entries(tabs).map(([k,v])=>`<button class="${k==tab?'':'s'}" onclick="tab='${k}';render()">${v}</button>`).join('')}</nav>`;
+  if(tab=='sell'||tab=='report'){
+    const lk=locked(day);
+    h+=`<div class="c r"><input type="date" value="${day}" min="${db.cfg.main?.since}" max="${biz()}" onchange="day=this.value||biz();this.blur();render()"><b>${day==biz()?'Today, open':lk?'🔒 Locked':'Open, nothing reported that day'}</b></div>`;}
+  if(tab=='sell')h+=items().map(([id,i])=>`<div class="c r"><span>${esc(i.name)}<br><small>${left(id)} in stock</small></span><span><input type="number" min="1" id="q_${id}" placeholder="Qty"> <button onclick="sell('${id}')">${locked(day)?'Request':'Sold'}</button></span></div>`).join('');
+  if(tab=='report'){
+    const table=(head,b)=>`<div class="c" style="overflow-x:auto"><table><tr>${head.map(x=>'<th>'+x).join('')}</tr>${b}</table></div>`;
+    h+=`<div class="r"><button onclick="png(day)">PNG</button><button onclick="pdf(day)">PDF</button><button onclick="xlsx(day)">Excel</button></div>`;
+    h+=rows(day).length?table(['Item','Total sold'],totals(day).map(t=>`<tr><td>${esc(t[0])}<td>${t[1]}`).join(''))+table(HEAD,rows(day).map(r=>`<tr class="${r.late?'late':''}">${r.c.map(x=>'<td>'+esc(x)).join('')}`).join('')):'<p>No sales reported for this day.</p>';}
+  if(tab=='requests'){const all=sales().filter(([,s])=>s.req).reverse();
+    h+=all.map(([k,s])=>`<div class="c r"><span><b>${s.qty} × ${esc(db.items[s.item].name)}</b> for ${s.d}<br><small>${esc(s.by)}, ${stamp(s.t)}</small></span>${s.status=='pending'&&adm?`<span><button onclick="decide('${k}',1)">Accept</button> <button class="s" onclick="decide('${k}',0)">Reject</button></span>`:`<b>${{ok:'Accepted',no:'Rejected',pending:'Waiting'}[s.status]}</b>`}</div>`).join('')||'<p>No correction requests. To send one, pick a locked date on the Sell tab.</p>';}
+  if(tab=='stock')h+=`<div class="c r"><input id="new" placeholder="New item name"><button onclick="addItem()">Add item</button></div>`+items().map(([id,i])=>`<div class="c r"><span>${esc(i.name)}<br><small>${left(id)} in stock</small></span><span><input type="number" id="s_${id}" placeholder="+ Qty"> <button onclick="stock('${id}')">Add stock</button></span></div>`).join('');
+  if(tab=='stock')h+='<h3>Cashiers</h3>'+userForm('cashier','Add cashier')+Object.entries(users()).filter(([,u])=>u.role=='cashier').map(([id,u])=>`<div class="c r"><span>${esc(u.name)}</span><button class="s" onclick="removeUser('${id}')">Remove</button></div>`).join('')+`<h3>My PIN</h3><div class="c r"><input id="mp" type="password" inputmode="numeric" placeholder="New PIN"><button onclick="myPin()">Change PIN</button></div>`;
+  $('app').innerHTML=h;}
+// At 06:00 the finished day appears in Reports and locks
+setInterval(()=>{if(biz()!=shown){if(day==shown)day=biz();shown=biz();render();}},30000);
+render();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
