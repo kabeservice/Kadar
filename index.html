@@ -16,8 +16,8 @@ input[type=number]{width:72px}small{color:var(--mut)}.late{color:var(--late);fon
 table{width:100%;border-collapse:collapse}td,th{padding:6px 3px;border-bottom:1px solid var(--line);text-align:left}
 nav{display:flex;gap:6px;overflow-x:auto}
 </style></head><body><div id="app"></div>
-<button id="install" hidden style="width:100%;margin-top:12px">Install app</button>
-<small>v6</small>
+<button id="install" style="width:100%;margin-top:12px">Install app</button>
+<small>v10</small>
 <script>
 // Firebase project shared by all phones
 const FB={apiKey:"AIzaSyDeGiO9j270EUj_GQ3xe6u2lZKhxEtSvlg",authDomain:"edu26-4ce85.firebaseapp.com",projectId:"edu26-4ce85",
@@ -59,7 +59,7 @@ async function connect(){
   ['items','sales','cfg'].forEach(c=>stops.push(F.onSnapshot(F.collection(fs,'stk_'+c),{includeMetadataChanges:true},q=>{
     db[c]={};q.forEach(d=>db[c][d.id]=d.data());if(!q.metadata.fromCache)seed(c);
     if(document.activeElement.tagName!='INPUT')render();},e=>{err=e.code+': '+e.message;if(me)alert(err);else render();})));}
-if(FB)connect();else useLocal();
+if(FB)connect();else setTimeout(useLocal);
 
 const items=()=>Object.entries(db.items).sort((a,b)=>a[1].n-b[1].n);
 const sales=()=>Object.entries(db.sales).filter(([,s])=>db.items[s.item]).sort((a,b)=>a[1].t-b[1].t);
@@ -86,40 +86,71 @@ function removeUser(id){if(!confirm('Remove '+users()[id].name+'?'))return;
 function myPin(){const pin=$('mp').value;
   if(!/^\d{4,}$/.test(pin)||Object.values(users()).some(u=>u.pin==pin))return alert('Use a new PIN of 4 or more digits');
   put('cfg','main',{...db.cfg.main,users:{...users(),[me.id]:{...users()[me.id],pin}}});alert('PIN changed');render();}
-function sell(id){const q=+$('q_'+id).value,d=day;
+function sell(id){const q=read('q',id),d=day;
   if(!Number.isInteger(q)||q<1)return alert('Enter a whole quantity');
   if(d>biz())return alert('That day has not started');
   const req=locked(d);
   if(q>left(id))return alert('Only '+left(id)+' in stock');
-  if(!confirm((req?'Send correction request: ':'Report sale: ')+q+' × '+db.items[id].name+' for '+d+'?'))return;
-  put('sales',uid(),{item:id,qty:q,d,t:Date.now(),by:me.name,req,status:req?'pending':'ok'});render();}
+  if(!confirm((req?'Send correction request: ':'Report sale: ')+db.items[id].name+', '+packs(q,see(id,'showSize')?db.items[id].size:1)+(see(id,'showPrice')?' = '+money(q*(db.items[id].sell||0)):'')+' for '+d+'?'))return;
+  put('sales',uid(),{item:id,qty:q,d,t:Date.now(),by:me.name,price:db.items[id].sell||0,cost:db.items[id].buy||0,size:db.items[id].size||1,req,status:req?'pending':'ok'});render();}
 function decide(k,yes){const s=db.sales[k];
   if(yes&&s.qty>left(s.item))return alert('Not enough stock. Add stock first.');
   put('sales',k,{...s,status:yes?'ok':'no',decided:Date.now()});render();}
-function stock(id){const q=+$('s_'+id).value,i=db.items[id];
+function stock(id){const q=read('s',id),i=db.items[id];
   if(!Number.isInteger(q)||!q)return;
   if(left(id)+q<0)return alert('Stock cannot go below zero');
   put('items',id,{...i,added:i.added+q});render();}
 function addItem(){const n=$('new').value.trim();if(!n)return;
   put('items',uid(),{name:n,added:0,n:Date.now()});render();}
-function rows(d){return sales().filter(([,s])=>s.d==d&&ok(s)).map(([,s])=>({late:!!kind(s),
-  c:[db.items[s.item].name,s.qty,stamp(s.t),s.by,kind(s)]}));}
-function totals(d){const m={};rows(d).forEach(r=>m[r.c[0]]=(m[r.c[0]]||0)+r.c[1]);return Object.entries(m);}
-const HEAD=['Item','Qty','Reported','By','Note'];
-function xlsx(d){const w=XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet([['Item','Total sold'],...totals(d)]),'Recap');
-  XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet([HEAD,...rows(d).map(r=>r.c)]),'Details');
+const CUR='DJF';
+const money=n=>(+n||0).toLocaleString('en-US',{maximumFractionDigits:2})+' '+CUR;
+const unit=n=>n==12?'dozen':n==6?'half dozen':n==2?'pair':n>1?'pack of '+n:'piece';
+const see=(id,k)=>me.role=='admin'||!!db.items[id][k];
+const pl=(n,w)=>n+' '+w+(Math.abs(n)==1?'':'s');
+const packs=(q,size)=>{if(!(size>1))return pl(q,'piece');const p=Math.trunc(q/size),r=q%size;return p?pl(p,'pack')+(r?' + '+pl(r,'piece'):''):pl(r,'piece');};
+// Pieces typed in two boxes: packs and loose pieces
+const read=(k,id)=>(+$(k+'k_'+id)?.value||0)*(db.items[id].size||1)+(+$(k+'_'+id).value||0);
+const boxes=(k,id,pack)=>`${pack?`<input type="number" id="${k}k_${id}" placeholder="Packs"> `:''}<input type="number" id="${k}_${id}" placeholder="Pieces">`;
+function prices(id){const i=db.items[id],size=+$('z_'+id).value,buy=+$('b_'+id).value,sell=+$('p_'+id).value;
+  if(!Number.isInteger(size)||size<1||!(buy>=0)||!(sell>=0))return alert('Check the pack size and prices');
+  put('items',id,{...i,size,buy,sell,showPrice:$('vp_'+id).checked,showSize:$('vs_'+id).checked});alert('Saved '+i.name);render();}
+function rows(d){return sales().filter(([,s])=>s.d==d&&ok(s)).map(([,s])=>{const i=db.items[s.item];
+  return{name:i.name,showP:see(s.item,'showPrice'),size:see(s.item,'showSize')?i.size||1:1,qty:s.qty,price:s.price??i.sell??0,cost:s.cost??i.buy??0,late:!!kind(s),note:kind(s),time:stamp(s.t),by:s.by};});}
+function report(d){const m={};let total=0,cost=0;
+  rows(d).forEach(r=>{const k=[r.name,r.unit,r.price,r.late].join('|'),x=m[k]||(m[k]={...r,qty:0});x.qty+=r.qty;total+=r.qty*r.price;cost+=r.qty*r.cost;});
+  return{list:Object.values(m),total,profit:total-cost,hide:rows(d).some(x=>!x.showP)};}
+const HEAD=['Item','Qty','Price','Amount'];
+const qtyText=x=>packs(x.qty,x.size);
+const line=x=>[x.name+(x.late?' *':''),qtyText(x),x.showP?money(x.price):'-',x.showP?money(x.qty*x.price):'-'];
+const nice=d=>new Date(d+'T12:00').toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+const NOTE='* Correction or entered later';
+function xlsx(d){const w=XLSX.utils.book_new(),r=report(d);
+  const sum=[['Sales report',d],[],['Item','Pieces','Packs','Price ('+CUR+')','Amount ('+CUR+')'],...r.list.map(x=>[x.name+(x.late?' *':''),x.qty,packs(x.qty,x.size),x.showP?x.price:'',x.showP?x.qty*x.price:'']),['Total','','','',r.hide?'':r.total]];
+  if(me.role=='admin')sum.push(['Profit','','','',r.profit]);
+  const a=XLSX.utils.aoa_to_sheet(sum);a['!cols']=[{wch:24},{wch:12},{wch:6},{wch:12},{wch:14}];
+  XLSX.utils.book_append_sheet(w,a,'Report');
+  XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet([['Item','Pieces','Packs','Time','By','Note'],...rows(d).map(x=>[x.name,x.qty,packs(x.qty,x.size),x.time,x.by,x.note])]),'Times');
   XLSX.writeFile(w,'sales-'+d+'.xlsx');}
-function pdf(d){const p=new jspdf.jsPDF(),r=rows(d);p.text('Sales report '+d,14,15);
-  p.autoTable({startY:20,head:[['Item','Total sold']],body:totals(d)});
-  p.autoTable({startY:p.lastAutoTable.finalY+8,head:[HEAD],body:r.map(x=>x.c),
-    didParseCell:h=>{if(h.section=='body'&&r[h.row.index].late)h.cell.styles.textColor=[180,83,9]}});
+function pdf(d){const p=new jspdf.jsPDF(),r=report(d);
+  p.setFillColor(43,63,158);p.rect(0,0,210,34,'F');p.setTextColor(255);p.setFontSize(20);p.text('Sales report',14,15);p.setFontSize(11);p.text(nice(d),14,25);if(!r.hide)p.text('Total: '+money(r.total),196,25,{align:'right'});
+  p.autoTable({startY:42,head:[HEAD],body:r.list.map(line),foot:r.hide?[]:[['Total','','',money(r.total)]],showFoot:'lastPage',headStyles:{fillColor:[43,63,158]},footStyles:{fillColor:[232,236,250],textColor:20},
+    didParseCell:h=>{if(h.section=='body'&&r.list[h.row.index].late)h.cell.styles.textColor=[180,83,9]}});
+  let y=p.lastAutoTable.finalY+9;p.setTextColor(20);
+  if(me.role=='admin'){p.text('Profit: '+money(r.profit),14,y);y+=8;}
+  if(r.list.some(x=>x.late)){p.setFontSize(9);p.text(NOTE,14,y);}
   p.save('sales-'+d+'.pdf');}
-function png(d){const L=[['Sales report '+d],['TOTALS'],...totals(d).map(t=>[t[0]+': '+t[1]]),['DETAILS'],
-  ...rows(d).map(r=>[r.c.join('  |  '),r.late])];
-  const c=document.createElement('canvas');c.width=900;c.height=L.length*32+40;const x=c.getContext('2d');
-  x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.font='20px sans-serif';
-  L.forEach((l,i)=>{x.fillStyle=l[1]?'#b45309':'#18213d';x.fillText(l[0],20,40+i*32,860)});
+function png(d){const r=report(d),W=800,H=270+r.list.length*48+(me.role=='admin'?40:0)+40;
+  const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');
+  const box=(col,a,b,w,h)=>{x.fillStyle=col;x.fillRect(a,b,w,h)};
+  const text=(t,a,b,col,size=20,bold,align='left',max)=>{x.fillStyle=col;x.font=(bold?'bold ':'')+size+'px sans-serif';x.textAlign=align;x.fillText(t,a,b,max)};
+  box('#fff',0,0,W,H);box('#2b3f9e',0,0,W,160);
+  text('Sales report',30,48,'#fff',30,1);text(nice(d),30,80,'#cfd6ff');text(r.hide?'':money(r.total),30,135,'#fff',44,1);
+  text('Item',30,195,'#66708c',18,1);text('Qty',320,195,'#66708c',18,1);text('Price',610,195,'#66708c',18,1,'right');text('Amount',770,195,'#66708c',18,1,'right');
+  let y=210;r.list.forEach((v,n)=>{const l=line(v),col=v.late?'#b45309':'#18213d';if(n%2==0)box('#f1f3fb',16,y,W-32,48);
+    text(l[0],30,y+31,col,20,1,'left',275);text(l[1],320,y+31,col,19,0,'left',160);text(l[2],610,y+31,col,19,0,'right',125);text(l[3],770,y+31,col,20,1,'right',150);y+=48;});
+  if(!r.list.length)text('No sales reported',30,y+30,'#66708c');
+  y+=40;if(me.role=='admin'){text('Profit: '+money(r.profit),770,y,'#18213d',22,1,'right');y+=40;}
+  if(r.list.some(v=>v.late))text(NOTE,30,y,'#b45309',17);
   const a=document.createElement('a');a.href=c.toDataURL();a.download='sales-'+d+'.png';a.click();}
 
 function render(){
@@ -127,19 +158,21 @@ function render(){
   const userForm=(role,label)=>`<div class="c r"><input id="un" placeholder="Name"><input id="up" type="password" inputmode="numeric" placeholder="PIN, 4+ digits"><button onclick="addUser('${role}')">${label}</button></div>`;
   if(!me){$('app').innerHTML='<h2>Daily Sales</h2>'+(!db.cfg.main?'<p>'+esc(err||'Connecting…')+'</p>'+(err?'<button onclick="useLocal()">Use on this phone only</button>':''):!Object.keys(users()).length?'<p>Set up the admin account.</p>'+userForm('admin','Create admin'):`<div class="c r"><input id="pin" type="password" inputmode="numeric" placeholder="PIN" onkeydown="if(event.key=='Enter')login()"><button onclick="login()">Sign in</button></div>`);return;}
   const adm=me.role=='admin',pend=sales().filter(([,s])=>s.status=='pending');
-  const tabs={sell:'Sell',report:'Reports',requests:'Requests'+(pend.length?' ('+pend.length+')':''),...(adm&&{stock:'Manage'})};
+  const tabs={sell:'Sell',report:'Reports',avail:'Stock',requests:'Requests'+(pend.length?' ('+pend.length+')':''),...(adm&&{stock:'Manage'})};
   let h=`<div class="r"><b>${esc(me.name)}</b><button class="s" onclick="me=null;render()">Sign out</button></div><nav>${Object.entries(tabs).map(([k,v])=>`<button class="${k==tab?'':'s'}" onclick="tab='${k}';render()">${v}</button>`).join('')}</nav>`;
   if(tab=='sell'||tab=='report'){
     const lk=locked(day);
     h+=`<div class="c r"><input type="date" value="${day}" min="${db.cfg.main?.since}" max="${biz()}" onchange="day=this.value||biz();this.blur();render()"><b>${day==biz()?'Today, open':lk?'🔒 Locked':'Open, nothing reported that day'}</b></div>`;}
-  if(tab=='sell')h+=items().map(([id,i])=>`<div class="c r"><span>${esc(i.name)}<br><small>${left(id)} in stock</small></span><span><input type="number" min="1" id="q_${id}" placeholder="Qty"> <button onclick="sell('${id}')">${locked(day)?'Request':'Sold'}</button></span></div>`).join('');
-  if(tab=='report'){
-    const table=(head,b)=>`<div class="c" style="overflow-x:auto"><table><tr>${head.map(x=>'<th>'+x).join('')}</tr>${b}</table></div>`;
-    h+=`<div class="r"><button onclick="png(day)">PNG</button><button onclick="pdf(day)">PDF</button><button onclick="xlsx(day)">Excel</button></div>`;
-    h+=rows(day).length?table(['Item','Total sold'],totals(day).map(t=>`<tr><td>${esc(t[0])}<td>${t[1]}`).join(''))+table(HEAD,rows(day).map(r=>`<tr class="${r.late?'late':''}">${r.c.map(x=>'<td>'+esc(x)).join('')}`).join('')):'<p>No sales reported for this day.</p>';}
+  if(tab=='sell')h+=items().map(([id,i])=>`<div class="c r"><span>${esc(i.name)}<br><small>${[see(id,'showPrice')&&money(i.sell),see(id,'showSize')&&i.size>1&&'pack of '+i.size,packs(left(id),see(id,'showSize')?i.size:1)+' in stock'].filter(Boolean).join(', ')}</small></span><span>${boxes('q',id,see(id,'showSize')&&i.size>1)} <button onclick="sell('${id}')">${locked(day)?'Request':'Sold'}</button></span></div>`).join('');
+  if(tab=='report'){const r=report(day);
+    h+=`<div class="c" style="background:#2b3f9e;color:#fff">${nice(day)}<div style="font-size:30px;font-weight:700">${r.hide?'':money(r.total)}</div>${adm?'Profit '+money(r.profit):''}</div>`;
+    h+=r.list.map(x=>`<div class="c r ${x.late?'late':''}"><span>${esc(x.name)}${x.late?' *':''}<br><small>${qtyText(x)}${x.showP?' at '+money(x.price):''}</small></span><b>${x.showP?money(x.qty*x.price):''}</b></div>`).join('')||'<p>No sales reported for this day.</p>';
+    if(r.list.some(x=>x.late))h+=`<small class="late">${NOTE}</small>`;
+    h+=`<div class="r"><button onclick="png(day)">PNG</button><button onclick="pdf(day)">PDF</button><button onclick="xlsx(day)">Excel</button></div><details class="c"><summary>Times and cashiers</summary>${rows(day).map(x=>`<div>${esc(x.name)}, ${x.qty}, ${x.time}, ${esc(x.by)}</div>`).join('')}</details>`;}
+  if(tab=='avail')h+=`<div class="c" style="overflow-x:auto"><table><tr style="background:#2b3f9e;color:#fff"><th>Item<th>Pieces<th>Packs + pieces</tr>${items().map(([id,i])=>`<tr><td>${esc(i.name)}<td><b>${left(id)}</b><td>${see(id,'showSize')&&i.size>1?packs(left(id),i.size)+'<br><small>pack of '+i.size+'</small>':'-'}`).join('')}</table></div>`;
   if(tab=='requests'){const all=sales().filter(([,s])=>s.req).reverse();
-    h+=all.map(([k,s])=>`<div class="c r"><span><b>${s.qty} × ${esc(db.items[s.item].name)}</b> for ${s.d}<br><small>${esc(s.by)}, ${stamp(s.t)}</small></span>${s.status=='pending'&&adm?`<span><button onclick="decide('${k}',1)">Accept</button> <button class="s" onclick="decide('${k}',0)">Reject</button></span>`:`<b>${{ok:'Accepted',no:'Rejected',pending:'Waiting'}[s.status]}</b>`}</div>`).join('')||'<p>No correction requests. To send one, pick a locked date on the Sell tab.</p>';}
-  if(tab=='stock')h+=`<div class="c r"><input id="new" placeholder="New item name"><button onclick="addItem()">Add item</button></div>`+items().map(([id,i])=>`<div class="c r"><span>${esc(i.name)}<br><small>${left(id)} in stock</small></span><span><input type="number" id="s_${id}" placeholder="+ Qty"> <button onclick="stock('${id}')">Add stock</button></span></div>`).join('');
+    h+=all.map(([k,s])=>`<div class="c r"><span><b>${esc(db.items[s.item].name)}, ${pl(s.qty,'piece')}</b> for ${s.d}<br><small>${esc(s.by)}, ${stamp(s.t)}</small></span>${s.status=='pending'&&adm?`<span><button onclick="decide('${k}',1)">Accept</button> <button class="s" onclick="decide('${k}',0)">Reject</button></span>`:`<b>${{ok:'Accepted',no:'Rejected',pending:'Waiting'}[s.status]}</b>`}</div>`).join('')||'<p>No correction requests. To send one, pick a locked date on the Sell tab.</p>';}
+  if(tab=='stock')h+=`<div class="c r"><input id="new" placeholder="New item name"><button onclick="addItem()">Add item</button></div>`+items().map(([id,i])=>`<div class="c r"><span>${esc(i.name)}<br><small>${packs(left(id),i.size)} in stock</small></span><span>${boxes('s',id,i.size>1)} <button onclick="stock('${id}')">Add stock</button></span><details style="width:100%"><summary>Pack of ${i.size||1}: buy ${money(i.buy)}, sell ${money(i.sell)} per piece</summary><div class="r"><label>Pieces in 1 pack<br><input type="number" id="z_${id}" value="${i.size||1}"></label><label>Buy, 1 piece<br><input type="number" id="b_${id}" value="${i.buy||''}"></label><label>Sell, 1 piece<br><input type="number" id="p_${id}" value="${i.sell||''}"></label><label><input type="checkbox" id="vp_${id}" ${i.showPrice?'checked':''}> Cashiers see sell price</label><label><input type="checkbox" id="vs_${id}" ${i.showSize?'checked':''}> Cashiers see pack size</label><button onclick="prices('${id}')">Save</button></div></details></div>`).join('');
   if(tab=='stock')h+='<h3>Cashiers</h3>'+userForm('cashier','Add cashier')+Object.entries(users()).filter(([,u])=>u.role=='cashier').map(([id,u])=>`<div class="c r"><span>${esc(u.name)}</span><button class="s" onclick="removeUser('${id}')">Remove</button></div>`).join('')+`<h3>My PIN</h3><div class="c r"><input id="mp" type="password" inputmode="numeric" placeholder="New PIN"><button onclick="myPin()">Change PIN</button></div>`;
   $('app').innerHTML=h;}
 // At 06:00 the finished day appears in Reports and locks
@@ -147,7 +180,13 @@ setInterval(()=>{if(biz()!=shown){if(day==shown)day=biz();shown=biz();render();}
 render();
 let ask;const ib=document.getElementById('install');
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e;ib.hidden=false;});
-ib.onclick=async()=>{ib.hidden=true;ask.prompt();await ask.userChoice;};
+ib.hidden=!!window.matchMedia?.('(display-mode: standalone)').matches;
+ib.onclick=async()=>{
+  if(ask){const a=ask;ask=null;a.prompt();await a.userChoice;return;}
+  if(!location.protocol.startsWith('http'))return alert('This is a file on your phone. Open your GitHub https link in Chrome to install.');
+  const miss=[];for(const f of ['manifest.json','icon-192.png','icon-512.png','sw.js'])
+    try{if(!(await fetch(f,{cache:'no-store'})).ok)miss.push(f)}catch(e){miss.push(f)}
+  alert(miss.length?'Upload these files to GitHub, next to index.html: '+miss.join(', '):'All files are there. In Chrome, open the ⋮ menu, then Add to Home screen, then Install. The app may already be installed.');};
 addEventListener('appinstalled',()=>ib.hidden=true);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 </script></body></html>
