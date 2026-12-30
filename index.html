@@ -15,9 +15,11 @@ button{background:var(--ac);border-color:var(--ac);color:#fff}button.s{backgroun
 input[type=number]{width:72px}small{color:var(--mut)}.late{color:var(--late);font-weight:600}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 3px;border-bottom:1px solid var(--line);text-align:left}
 nav{display:flex;gap:6px;overflow-x:auto}
-</style></head><body><div id="app"></div>
+.row{display:grid;grid-template-columns:1fr 76px 72px;gap:6px;align-items:center;padding:4px 2px;border-bottom:1px solid var(--line);font-size:15px}.row small{display:block;font-size:12px}.row input,.row button{box-sizing:border-box;width:100%;padding:5px}
+</style></head><body><select id="lang" onchange="setLang(this.value)" style="float:right"><option value="en">English</option><option value="so">Soomaali</option><option value="fr">Français</option></select>
+<div id="app"></div>
 <button id="install" style="width:100%;margin-top:12px">Install app</button>
-<small>v10</small>
+<small>v13</small>
 <script>
 // Firebase project shared by all phones
 const FB={apiKey:"AIzaSyDeGiO9j270EUj_GQ3xe6u2lZKhxEtSvlg",authDomain:"edu26-4ce85.firebaseapp.com",projectId:"edu26-4ce85",
@@ -61,7 +63,7 @@ async function connect(){
     if(document.activeElement.tagName!='INPUT')render();},e=>{err=e.code+': '+e.message;if(me)alert(err);else render();})));}
 if(FB)connect();else setTimeout(useLocal);
 
-const items=()=>Object.entries(db.items).sort((a,b)=>a[1].n-b[1].n);
+const items=()=>Object.entries(db.items).filter(([,i])=>!i.deleted).sort((a,b)=>a[1].n-b[1].n);
 const sales=()=>Object.entries(db.sales).filter(([,s])=>db.items[s.item]).sort((a,b)=>a[1].t-b[1].t);
 const ok=s=>s.status=='ok';
 const left=id=>db.items[id].added-sales().reduce((n,[,s])=>n+(ok(s)&&s.item==id?s.qty:0),0);
@@ -90,7 +92,7 @@ function sell(id){const q=read('q',id),d=day;
   if(!Number.isInteger(q)||q<1)return alert('Enter a whole quantity');
   if(d>biz())return alert('That day has not started');
   const req=locked(d);
-  if(q>left(id))return alert('Only '+left(id)+' in stock');
+  if(q>left(id))return alert(see(id,'showStock')?'Only '+left(id)+' in stock':'Not enough stock');
   if(!confirm((req?'Send correction request: ':'Report sale: ')+db.items[id].name+', '+packs(q,see(id,'showSize')?db.items[id].size:1)+(see(id,'showPrice')?' = '+money(q*(db.items[id].sell||0)):'')+' for '+d+'?'))return;
   put('sales',uid(),{item:id,qty:q,d,t:Date.now(),by:me.name,price:db.items[id].sell||0,cost:db.items[id].buy||0,size:db.items[id].size||1,req,status:req?'pending':'ok'});render();}
 function decide(k,yes){const s=db.sales[k];
@@ -99,21 +101,168 @@ function decide(k,yes){const s=db.sales[k];
 function stock(id){const q=read('s',id),i=db.items[id];
   if(!Number.isInteger(q)||!q)return;
   if(left(id)+q<0)return alert('Stock cannot go below zero');
-  put('items',id,{...i,added:i.added+q});render();}
+  put('items',id,{...i,added:i.added+q,log:[...(i.log||[]),{t:Date.now(),q,by:me.name}]});render();}
 function addItem(){const n=$('new').value.trim();if(!n)return;
   put('items',uid(),{name:n,added:0,n:Date.now()});render();}
 const CUR='DJF';
 const money=n=>(+n||0).toLocaleString('en-US',{maximumFractionDigits:2})+' '+CUR;
 const unit=n=>n==12?'dozen':n==6?'half dozen':n==2?'pair':n>1?'pack of '+n:'piece';
-const see=(id,k)=>me.role=='admin'||!!db.items[id][k];
+const see=(id,k)=>me.role=='admin'||(k=='showStock'?db.items[id][k]!==false:!!db.items[id][k]);
+const sold=id=>db.items[id].added-left(id);
+const received=()=>Object.entries(db.items).flatMap(([id,i])=>(i.log||[]).map(l=>({...l,id,name:i.name}))).sort((a,b)=>b.t-a.t);
+function bin(id,del){const i=db.items[id];if(del&&!confirm('Delete '+i.name+'? You can restore it from the bin.'))return;
+  put('items',id,{...i,deleted:del?Date.now():0});render();}
+// One place to show or hide details for cashiers, for all items or some
+function perms(on){const ids=$('all').checked?items().map(x=>x[0]):items().map(x=>x[0]).filter(id=>$('x_'+id).checked);
+  const f=['showPrice','showSize','showStock'].filter(k=>$(k).checked);
+  if(!ids.length||!f.length)return alert('Tick at least one detail and one item');
+  ids.forEach(id=>put('items',id,{...db.items[id],...Object.fromEntries(f.map(k=>[k,on]))}));
+  alert((on?'Shown':'Hidden')+' for '+ids.length+' items');render();}
+function stockXlsx(){const w=XLSX.utils.book_new(),add=(n,r)=>XLSX.utils.book_append_sheet(w,sheet(r),n);
+  add(tx('Stock'),[['Item','Pack size','In','Sold','Left'],...items().map(([id,i])=>[i.name,i.size||1,i.added,sold(id),left(id)])]);
+  add(tx('Received'),[['Item','Pieces','Time','By'],...received().map(l=>[l.name,l.q,stamp(l.t),l.by])]);XLSX.writeFile(w,'stock-'+biz()+'.xlsx');}
 const pl=(n,w)=>n+' '+w+(Math.abs(n)==1?'':'s');
-const packs=(q,size)=>{if(!(size>1))return pl(q,'piece');const p=Math.trunc(q/size),r=q%size;return p?pl(p,'pack')+(r?' + '+pl(r,'piece'):''):pl(r,'piece');};
+let lang='en';try{lang=localStorage.getItem('lang')||'en'}catch(e){}
+// Pieces first, then packs in brackets
+const packs=(q,size)=>{const so=lang=='so',fr=lang=='fr';let t=q+' '+(so?'xabo':fr?(q>1?'pièces':'pièce'):q==1?'piece':'pieces');
+  if(size>1&&Math.abs(q)>=size){const p=Math.trunc(q/size),r=q%size;t+=' ('+p+' '+(so?'Xadhig':fr?(p>1?'paquets':'paquet'):p==1?'pack':'packs')+(r?' '+r+' '+(so?'xabo':'pcs'):'')+')';}return t;};
+const D=Object.fromEntries(`Daily Sales|Iibka Maalinlaha|Ventes du jour
+Connecting…|Waa la xidhayaa…|Connexion…
+Set up the admin account.|Samee akoonka maamulaha.|Créez le compte administrateur.
+Name|Magac|Nom
+PIN, 4+ digits|PIN, 4 lambar iyo ka badan|PIN, 4 chiffres ou plus
+Create admin|Samee maamule|Créer l’administrateur
+Sign in|Gal|Connexion
+Use on this phone only|Ku isticmaal telefoonkan oo keliya|Utiliser sur ce téléphone seulement
+Install app|Ku rakib app-ka|Installer l’application
+Synced|Waa la isku xidhay|Synchronisé
+This phone only|Telefoonkan oo keliya|Ce téléphone seulement
+Sign out|Ka bax|Déconnexion
+Sell|Iib|Vendre
+Stock|Kayd|Stock
+Reports|Warbixinno|Rapports
+Requests|Codsiyo|Demandes
+Manage|Maamul|Gérer
+Today, open|Maanta, furan|Aujourd’hui, ouvert
+Locked|Xidhan|Verrouillé
+Open, nothing reported that day|Furan, maalintaas waxba lama diiwaan gelin|Ouvert, rien déclaré ce jour-là
+Pieces|Xabo|Pièces
+pieces|xabo|pièces
+piece|xabo|pièce
+Sold|La iibiyay|Vendu
+Request|Codso|Demander
+Profit|Faa’iido|Bénéfice
+No sales reported for this day.|Maalintan wax iib ah lama diiwaan gelin.|Aucune vente ce jour.
+Times and cashiers|Waqtiyada iyo iibiyayaasha|Heures et caissiers
+Correction or entered later|Sixitaan ama goor dambe la geliyay|Correction ou saisie tardive
+Correction|Sixitaan|Correction
+Entered later|Goor dambe la geliyay|Saisie tardive
+Sales report|Warbixinta iibka|Rapport des ventes
+Report|Warbixin|Rapport
+Times|Waqtiyo|Heures
+Total|Wadarta|Total
+Item|Alaab|Article
+Price|Qiimo|Prix
+Amount|Lacag|Montant
+Packs|Xadhig|Paquets
+Time|Waqti|Heure
+By|Qofka|Par
+Note|Faallo|Remarque
+In|Soo galay|Entré
+Left|Hadhay|Reste
+Received|La keenay|Reçu
+Pack size|Cabbirka xadhigga|Taille du paquet
+pack size|cabbirka xadhigga|taille du paquet
+Stock received, by date|Kaydka yimid, taariikh ahaan|Stock reçu, par date
+Entries from now on appear here.|Wixii hadda ka dambeeya halkan ayay ka muuqan.|Les prochaines entrées apparaîtront ici.
+for|ee|pour
+Accept|Aqbal|Accepter
+Reject|Diid|Refuser
+Accepted|La aqbalay|Accepté
+Rejected|La diiday|Refusé
+Waiting|Sugaya|En attente
+No correction requests. To send one, pick a locked date on the Sell tab.|Ma jiraan codsiyo sixitaan. Si aad u dirto, ka dooro taariikh xidhan bogga Iibka.|Aucune demande. Pour en envoyer une, choisissez une date verrouillée dans Vendre.
+New item name|Magaca alaabta cusub|Nom du nouvel article
+Add item|Ku dar alaab|Ajouter un article
+Add stock|Ku dar kayd|Ajouter au stock
+in stock|kaydka ku jira|en stock
+Edit: pack of|Wax ka beddel: xadhig|Modifier : paquet de
+buy|iibsi|achat
+sell|iib|vente
+Pieces in 1 pack|Xabbadaha 1 xadhig|Pièces par paquet
+Buy, 1 piece|Qiimaha iibsiga, 1 xabo|Achat, 1 pièce
+Sell, 1 piece|Qiimaha iibka, 1 xabo|Vente, 1 pièce
+Save|Keydi|Enregistrer
+Saved|La keydiyay|Enregistré
+Delete|Tirtir|Supprimer
+Cashier permissions|Oggolaanshaha iibiyayaasha|Droits des caissiers
+Sell price|Qiimaha iibka|Prix de vente
+Stock quantity|Tirada kaydka|Quantité en stock
+All items|Dhammaan alaabta|Tous les articles
+Sees|Wuxuu arkaa|Voit
+price|qiimo|prix
+stock|kayd|stock
+name only|magaca oo keliya|nom seulement
+Show to cashiers|Tus iibiyayaasha|Montrer aux caissiers
+Hide from cashiers|Ka qari iibiyayaasha|Cacher aux caissiers
+Bin|Qashinka|Corbeille
+Restore|Soo celi|Restaurer
+No deleted items.|Ma jiraan alaab la tirtiray.|Aucun article supprimé.
+Cashiers|Iibiyayaasha|Caissiers
+Add cashier|Ku dar iibiye|Ajouter un caissier
+Remove|Ka saar|Retirer
+My PIN|PIN-kayga|Mon PIN
+New PIN|PIN cusub|Nouveau PIN
+Change PIN|Beddel PIN|Changer le PIN
+Wrong PIN|PIN khaldan|PIN incorrect
+Enter a name and a PIN of 4 or more digits|Geli magac iyo PIN 4 lambar ama ka badan|Saisissez un nom et un PIN de 4 chiffres ou plus
+Choose a different PIN|Dooro PIN kale|Choisissez un autre PIN
+Use a new PIN of 4 or more digits|Isticmaal PIN cusub oo 4 lambar ama ka badan|Utilisez un nouveau PIN de 4 chiffres ou plus
+PIN changed|PIN-ka waa la beddelay|PIN modifié
+Enter a whole quantity|Geli tiro dhan|Saisissez une quantité entière
+That day has not started|Maalintaasi weli ma bilaaban|Ce jour n’a pas commencé
+Only|Kaliya|Seulement
+Not enough stock. Add stock first.|Kaydku kuma filna. Marka hore kayd ku dar.|Stock insuffisant. Ajoutez du stock.
+Not enough stock|Kaydku kuma filna|Stock insuffisant
+Send correction request|Dir codsi sixitaan|Envoyer une demande de correction
+Report sale|Diiwaan geli iib|Déclarer la vente
+Stock cannot go below zero|Kaydku eber kama yaraan karo|Le stock ne peut pas être négatif
+Check the pack size and prices|Hubi cabbirka xadhigga iyo qiimaha|Vérifiez la taille et les prix
+Enter a name|Geli magac|Saisissez un nom
+Not saved|Lama keydin|Non enregistré
+You can restore it from the bin.|Waad ka soo celin kartaa qashinka.|Restauration possible depuis la corbeille.
+Tick at least one detail and one item|Calaamadi ugu yaraan hal faahfaahin iyo hal alaab|Cochez au moins un détail et un article
+Shown|La tusay|Affiché
+Hidden|La qariyay|Masqué
+items|alaab|articles
+This phone cannot save data for a file opened this way. It will be lost when closed.|Telefoonkani ma keydin karo xogta faylkan. Way lumi doontaa marka la xidho.|Ce téléphone ne peut pas enregistrer les données de ce fichier. Elles seront perdues.
+This is a file on your phone. Open your GitHub https link in Chrome to install.|Kani waa fayl telefoonka ku jira. Si aad u rakibto, ka fur linkiga GitHub ee Chrome.|Ceci est un fichier. Ouvrez le lien GitHub dans Chrome pour installer.
+Upload these files to GitHub, next to index.html|Faylashan geli GitHub, index.html agtiisa|Ajoutez ces fichiers sur GitHub, à côté de index.html
+All files are there. In Chrome, open the ⋮ menu, then Add to Home screen, then Install. The app may already be installed.|Faylashu way dhan yihiin. Chrome ka fur ⋮, dooro Add to Home screen, kadib Install. Waxaa laga yaabaa inuu hore u rakiban yahay.|Les fichiers sont présents. Dans Chrome : menu ⋮, Ajouter à l’écran d’accueil, Installer. L’application est peut-être déjà installée.
+Could not load Firebase|Firebase lama soo rari karin|Impossible de charger Firebase
+The server answers, but the live connection fails. Close other tabs of this app and reload.|Server-ku wuu jawaabayaa, laakiin xidhiidhku wuu fashilmay. Xidh bogagga kale oo dib u fur.|Le serveur répond mais la connexion échoue. Fermez les autres onglets et rechargez.
+Server says|Server-ku wuxuu leeyahay|Le serveur indique
+This phone cannot reach firestore.googleapis.com|Telefoonkani ma gaadhi karo firestore.googleapis.com|Ce téléphone ne peut pas joindre firestore.googleapis.com
+Try Wi-Fi, or turn off VPN and data saver.|Isku day Wi-Fi, ama dami VPN iyo keydiyaha xogta.|Essayez le Wi-Fi, ou désactivez le VPN et l’économiseur de données.`.split('\n').map(l=>{const [k,so,fr]=l.split('|');return[k,{so,fr}]}));
+// Translates known phrases in one pass; item and user names are left as typed
+function tx(t){if(lang=='en'||typeof t!='string')return t;
+  const names=[...Object.values(db.items).map(i=>i.name),...Object.values(users()).map(u=>u.name)];
+  const keys=[...names,...Object.keys(D)].filter(Boolean).sort((a,b)=>b.length-a.length).map(k=>k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
+  return t.replace(new RegExp('(?<!\\p{L})(?:'+keys.join('|')+')(?!\\p{L})','gu'),m=>names.includes(m)?m:D[m][lang]);}
+const A0=globalThis.alert,C0=globalThis.confirm;globalThis.alert=m=>A0(tx(m));globalThis.confirm=m=>C0(tx(m));
+const sheet=r=>XLSX.utils.aoa_to_sheet(r.map(a=>a.map(tx)));
+function setLang(v){lang=v;try{localStorage.setItem('lang',v)}catch(e){}render();}
+function tr(){$('lang').value=lang;$('install').textContent=tx('Install app');if(lang=='en')return;
+  const w=document.createTreeWalker($('app'),4);let n;while(n=w.nextNode())n.nodeValue=tx(n.nodeValue);
+  $('app').querySelectorAll('input[placeholder]').forEach(i=>i.placeholder=tx(i.placeholder));}
+function render(){draw();tr();}
 // Pieces typed in two boxes: packs and loose pieces
 const read=(k,id)=>(+$(k+'k_'+id)?.value||0)*(db.items[id].size||1)+(+$(k+'_'+id).value||0);
 const boxes=(k,id,pack)=>`${pack?`<input type="number" id="${k}k_${id}" placeholder="Packs"> `:''}<input type="number" id="${k}_${id}" placeholder="Pieces">`;
 function prices(id){const i=db.items[id],size=+$('z_'+id).value,buy=+$('b_'+id).value,sell=+$('p_'+id).value;
   if(!Number.isInteger(size)||size<1||!(buy>=0)||!(sell>=0))return alert('Check the pack size and prices');
-  put('items',id,{...i,size,buy,sell,showPrice:$('vp_'+id).checked,showSize:$('vs_'+id).checked});alert('Saved '+i.name);render();}
+  const name=$('n_'+id).value.trim();if(!name)return alert('Enter a name');
+  put('items',id,{...i,name,size,buy,sell});alert('Saved '+name);render();}
 function rows(d){return sales().filter(([,s])=>s.d==d&&ok(s)).map(([,s])=>{const i=db.items[s.item];
   return{name:i.name,showP:see(s.item,'showPrice'),size:see(s.item,'showSize')?i.size||1:1,qty:s.qty,price:s.price??i.sell??0,cost:s.cost??i.buy??0,late:!!kind(s),note:kind(s),time:stamp(s.t),by:s.by};});}
 function report(d){const m={};let total=0,cost=0;
@@ -122,27 +271,27 @@ function report(d){const m={};let total=0,cost=0;
 const HEAD=['Item','Qty','Price','Amount'];
 const qtyText=x=>packs(x.qty,x.size);
 const line=x=>[x.name+(x.late?' *':''),qtyText(x),x.showP?money(x.price):'-',x.showP?money(x.qty*x.price):'-'];
-const nice=d=>new Date(d+'T12:00').toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+const nice=d=>new Date(d+'T12:00').toLocaleDateString(lang=='fr'?'fr-FR':lang=='so'?'so-SO':'en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
 const NOTE='* Correction or entered later';
 function xlsx(d){const w=XLSX.utils.book_new(),r=report(d);
   const sum=[['Sales report',d],[],['Item','Pieces','Packs','Price ('+CUR+')','Amount ('+CUR+')'],...r.list.map(x=>[x.name+(x.late?' *':''),x.qty,packs(x.qty,x.size),x.showP?x.price:'',x.showP?x.qty*x.price:'']),['Total','','','',r.hide?'':r.total]];
   if(me.role=='admin')sum.push(['Profit','','','',r.profit]);
-  const a=XLSX.utils.aoa_to_sheet(sum);a['!cols']=[{wch:24},{wch:12},{wch:6},{wch:12},{wch:14}];
-  XLSX.utils.book_append_sheet(w,a,'Report');
-  XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet([['Item','Pieces','Packs','Time','By','Note'],...rows(d).map(x=>[x.name,x.qty,packs(x.qty,x.size),x.time,x.by,x.note])]),'Times');
+  const a=sheet(sum);a['!cols']=[{wch:24},{wch:12},{wch:6},{wch:12},{wch:14}];
+  XLSX.utils.book_append_sheet(w,a,tx('Report'));
+  XLSX.utils.book_append_sheet(w,sheet([['Item','Pieces','Packs','Time','By','Note'],...rows(d).map(x=>[x.name,x.qty,packs(x.qty,x.size),x.time,x.by,x.note])]),tx('Times'));
   XLSX.writeFile(w,'sales-'+d+'.xlsx');}
-function pdf(d){const p=new jspdf.jsPDF(),r=report(d);
-  p.setFillColor(43,63,158);p.rect(0,0,210,34,'F');p.setTextColor(255);p.setFontSize(20);p.text('Sales report',14,15);p.setFontSize(11);p.text(nice(d),14,25);if(!r.hide)p.text('Total: '+money(r.total),196,25,{align:'right'});
+function pdf(d){const p=new jspdf.jsPDF(),r=report(d),T=(t,...a)=>p.text(tx(t),...a);
+  p.setFillColor(43,63,158);p.rect(0,0,210,34,'F');p.setTextColor(255);p.setFontSize(20);T('Sales report',14,15);p.setFontSize(11);T(nice(d),14,25);if(!r.hide)T('Total: '+money(r.total),196,25,{align:'right'});
   p.autoTable({startY:42,head:[HEAD],body:r.list.map(line),foot:r.hide?[]:[['Total','','',money(r.total)]],showFoot:'lastPage',headStyles:{fillColor:[43,63,158]},footStyles:{fillColor:[232,236,250],textColor:20},
-    didParseCell:h=>{if(h.section=='body'&&r.list[h.row.index].late)h.cell.styles.textColor=[180,83,9]}});
+    didParseCell:h=>{h.cell.text=h.cell.text.map(tx);if(h.section=='body'&&r.list[h.row.index].late)h.cell.styles.textColor=[180,83,9]}});
   let y=p.lastAutoTable.finalY+9;p.setTextColor(20);
-  if(me.role=='admin'){p.text('Profit: '+money(r.profit),14,y);y+=8;}
-  if(r.list.some(x=>x.late)){p.setFontSize(9);p.text(NOTE,14,y);}
+  if(me.role=='admin'){T('Profit: '+money(r.profit),14,y);y+=8;}
+  if(r.list.some(x=>x.late)){p.setFontSize(9);T(NOTE,14,y);}
   p.save('sales-'+d+'.pdf');}
 function png(d){const r=report(d),W=800,H=270+r.list.length*48+(me.role=='admin'?40:0)+40;
   const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');
   const box=(col,a,b,w,h)=>{x.fillStyle=col;x.fillRect(a,b,w,h)};
-  const text=(t,a,b,col,size=20,bold,align='left',max)=>{x.fillStyle=col;x.font=(bold?'bold ':'')+size+'px sans-serif';x.textAlign=align;x.fillText(t,a,b,max)};
+  const text=(t,a,b,col,size=20,bold,align='left',max)=>{x.fillStyle=col;x.font=(bold?'bold ':'')+size+'px sans-serif';x.textAlign=align;x.fillText(tx(t),a,b,max)};
   box('#fff',0,0,W,H);box('#2b3f9e',0,0,W,160);
   text('Sales report',30,48,'#fff',30,1);text(nice(d),30,80,'#cfd6ff');text(r.hide?'':money(r.total),30,135,'#fff',44,1);
   text('Item',30,195,'#66708c',18,1);text('Qty',320,195,'#66708c',18,1);text('Price',610,195,'#66708c',18,1,'right');text('Amount',770,195,'#66708c',18,1,'right');
@@ -153,26 +302,30 @@ function png(d){const r=report(d),W=800,H=270+r.list.length*48+(me.role=='admin'
   if(r.list.some(v=>v.late))text(NOTE,30,y,'#b45309',17);
   const a=document.createElement('a');a.href=c.toDataURL();a.download='sales-'+d+'.png';a.click();}
 
-function render(){
+function draw(){
   if(me&&!users()[me.id])me=null;
   const userForm=(role,label)=>`<div class="c r"><input id="un" placeholder="Name"><input id="up" type="password" inputmode="numeric" placeholder="PIN, 4+ digits"><button onclick="addUser('${role}')">${label}</button></div>`;
   if(!me){$('app').innerHTML='<h2>Daily Sales</h2>'+(!db.cfg.main?'<p>'+esc(err||'Connecting…')+'</p>'+(err?'<button onclick="useLocal()">Use on this phone only</button>':''):!Object.keys(users()).length?'<p>Set up the admin account.</p>'+userForm('admin','Create admin'):`<div class="c r"><input id="pin" type="password" inputmode="numeric" placeholder="PIN" onkeydown="if(event.key=='Enter')login()"><button onclick="login()">Sign in</button></div>`);return;}
   const adm=me.role=='admin',pend=sales().filter(([,s])=>s.status=='pending');
   const tabs={sell:'Sell',report:'Reports',avail:'Stock',requests:'Requests'+(pend.length?' ('+pend.length+')':''),...(adm&&{stock:'Manage'})};
-  let h=`<div class="r"><b>${esc(me.name)}</b><button class="s" onclick="me=null;render()">Sign out</button></div><nav>${Object.entries(tabs).map(([k,v])=>`<button class="${k==tab?'':'s'}" onclick="tab='${k}';render()">${v}</button>`).join('')}</nav>`;
+  let h=`<div class="r"><span><b>${esc(me.name)}</b> <small>${fs?'Synced':'This phone only'}</small></span><span><button class="s" onclick="me=null;render()">Sign out</button></span></div><nav>${Object.entries(tabs).map(([k,v])=>`<button class="${k==tab?'':'s'}" onclick="tab='${k}';render()">${v}</button>`).join('')}</nav>`;
   if(tab=='sell'||tab=='report'){
     const lk=locked(day);
     h+=`<div class="c r"><input type="date" value="${day}" min="${db.cfg.main?.since}" max="${biz()}" onchange="day=this.value||biz();this.blur();render()"><b>${day==biz()?'Today, open':lk?'🔒 Locked':'Open, nothing reported that day'}</b></div>`;}
-  if(tab=='sell')h+=items().map(([id,i])=>`<div class="c r"><span>${esc(i.name)}<br><small>${[see(id,'showPrice')&&money(i.sell),see(id,'showSize')&&i.size>1&&'pack of '+i.size,packs(left(id),see(id,'showSize')?i.size:1)+' in stock'].filter(Boolean).join(', ')}</small></span><span>${boxes('q',id,see(id,'showSize')&&i.size>1)} <button onclick="sell('${id}')">${locked(day)?'Request':'Sold'}</button></span></div>`).join('');
+  if(tab=='sell')h+=items().map(([id,i])=>`<div class="row"><span>${esc(i.name)}<small>${[see(id,'showStock')&&packs(left(id),see(id,'showSize')?i.size:1),see(id,'showPrice')&&money(i.sell)].filter(Boolean).join(' · ')}</small></span>${boxes('q',id,false)}<button onclick="sell('${id}')">${locked(day)?'Request':'Sold'}</button></div>`).join('');
   if(tab=='report'){const r=report(day);
     h+=`<div class="c" style="background:#2b3f9e;color:#fff">${nice(day)}<div style="font-size:30px;font-weight:700">${r.hide?'':money(r.total)}</div>${adm?'Profit '+money(r.profit):''}</div>`;
     h+=r.list.map(x=>`<div class="c r ${x.late?'late':''}"><span>${esc(x.name)}${x.late?' *':''}<br><small>${qtyText(x)}${x.showP?' at '+money(x.price):''}</small></span><b>${x.showP?money(x.qty*x.price):''}</b></div>`).join('')||'<p>No sales reported for this day.</p>';
     if(r.list.some(x=>x.late))h+=`<small class="late">${NOTE}</small>`;
     h+=`<div class="r"><button onclick="png(day)">PNG</button><button onclick="pdf(day)">PDF</button><button onclick="xlsx(day)">Excel</button></div><details class="c"><summary>Times and cashiers</summary>${rows(day).map(x=>`<div>${esc(x.name)}, ${x.qty}, ${x.time}, ${esc(x.by)}</div>`).join('')}</details>`;}
-  if(tab=='avail')h+=`<div class="c" style="overflow-x:auto"><table><tr style="background:#2b3f9e;color:#fff"><th>Item<th>Pieces<th>Packs + pieces</tr>${items().map(([id,i])=>`<tr><td>${esc(i.name)}<td><b>${left(id)}</b><td>${see(id,'showSize')&&i.size>1?packs(left(id),i.size)+'<br><small>pack of '+i.size+'</small>':'-'}`).join('')}</table></div>`;
+  if(tab=='avail'){const cell=(id,i,n)=>!see(id,'showStock')?'-':packs(n,see(id,'showSize')?i.size:1);
+    h+=`<div class="c" style="overflow-x:auto"><table><tr style="background:#2b3f9e;color:#fff"><th>Item<th>In<th>Sold<th>Left</tr>${items().map(([id,i])=>`<tr><td>${esc(i.name)}<td>${cell(id,i,i.added)}<td>${cell(id,i,sold(id))}<td>${cell(id,i,left(id))}`).join('')}</table></div>`;
+    if(adm)h+=`<button onclick="stockXlsx()">Excel</button><details class="c"><summary>Stock received, by date</summary>${received().map(l=>`<div>${stamp(l.t)}: ${esc(l.name)}, ${l.q>0?'+':''}${l.q} pieces, ${esc(l.by)}</div>`).join('')||'<small>Entries from now on appear here.</small>'}</details>`;}
   if(tab=='requests'){const all=sales().filter(([,s])=>s.req).reverse();
     h+=all.map(([k,s])=>`<div class="c r"><span><b>${esc(db.items[s.item].name)}, ${pl(s.qty,'piece')}</b> for ${s.d}<br><small>${esc(s.by)}, ${stamp(s.t)}</small></span>${s.status=='pending'&&adm?`<span><button onclick="decide('${k}',1)">Accept</button> <button class="s" onclick="decide('${k}',0)">Reject</button></span>`:`<b>${{ok:'Accepted',no:'Rejected',pending:'Waiting'}[s.status]}</b>`}</div>`).join('')||'<p>No correction requests. To send one, pick a locked date on the Sell tab.</p>';}
-  if(tab=='stock')h+=`<div class="c r"><input id="new" placeholder="New item name"><button onclick="addItem()">Add item</button></div>`+items().map(([id,i])=>`<div class="c r"><span>${esc(i.name)}<br><small>${packs(left(id),i.size)} in stock</small></span><span>${boxes('s',id,i.size>1)} <button onclick="stock('${id}')">Add stock</button></span><details style="width:100%"><summary>Pack of ${i.size||1}: buy ${money(i.buy)}, sell ${money(i.sell)} per piece</summary><div class="r"><label>Pieces in 1 pack<br><input type="number" id="z_${id}" value="${i.size||1}"></label><label>Buy, 1 piece<br><input type="number" id="b_${id}" value="${i.buy||''}"></label><label>Sell, 1 piece<br><input type="number" id="p_${id}" value="${i.sell||''}"></label><label><input type="checkbox" id="vp_${id}" ${i.showPrice?'checked':''}> Cashiers see sell price</label><label><input type="checkbox" id="vs_${id}" ${i.showSize?'checked':''}> Cashiers see pack size</label><button onclick="prices('${id}')">Save</button></div></details></div>`).join('');
+  if(tab=='stock')h+=`<div class="c r"><input id="new" placeholder="New item name"><button onclick="addItem()">Add item</button></div>`+items().map(([id,i])=>`<div class="c r"><span>${esc(i.name)}<br><small>${packs(left(id),i.size)} in stock</small></span><span>${boxes('s',id,false)} <button onclick="stock('${id}')">Add stock</button></span><details style="width:100%"><summary>Edit: pack of ${i.size||1}, buy ${money(i.buy)}, sell ${money(i.sell)}</summary><div class="r"><label>Name<br><input id="n_${id}" value="${esc(i.name)}"></label><label>Pieces in 1 pack<br><input type="number" id="z_${id}" value="${i.size||1}"></label><label>Buy, 1 piece<br><input type="number" id="b_${id}" value="${i.buy||''}"></label><label>Sell, 1 piece<br><input type="number" id="p_${id}" value="${i.sell||''}"></label><button onclick="prices('${id}')">Save</button><button class="s" onclick="bin('${id}',1)">Delete</button></div></details></div>`).join('')
+  +`<details class="c"><summary><b>Cashier permissions</b></summary><p><label><input type="checkbox" id="showPrice"> Sell price</label> <label><input type="checkbox" id="showSize"> Pack size</label> <label><input type="checkbox" id="showStock"> Stock quantity</label></p><label><input type="checkbox" id="all"> <b>All items</b></label>${items().map(([id,i])=>`<div><label><input type="checkbox" id="x_${id}"> ${esc(i.name)}</label><br><small>Sees: ${[i.showPrice&&'price',i.showSize&&'pack size',i.showStock!==false&&'stock'].filter(Boolean).join(', ')||'name only'}</small></div>`).join('')}<div class="r"><button onclick="perms(true)">Show to cashiers</button><button class="s" onclick="perms(false)">Hide from cashiers</button></div></details>`
+  +`<details class="c"><summary><b>Bin (${Object.entries(db.items).filter(([,i])=>i.deleted).length})</b></summary>${Object.entries(db.items).filter(([,i])=>i.deleted).map(([id,i])=>`<div class="r"><span>${esc(i.name)}</span><button class="s" onclick="bin('${id}',0)">Restore</button></div>`).join('')||'<small>No deleted items.</small>'}</details>`;
   if(tab=='stock')h+='<h3>Cashiers</h3>'+userForm('cashier','Add cashier')+Object.entries(users()).filter(([,u])=>u.role=='cashier').map(([id,u])=>`<div class="c r"><span>${esc(u.name)}</span><button class="s" onclick="removeUser('${id}')">Remove</button></div>`).join('')+`<h3>My PIN</h3><div class="c r"><input id="mp" type="password" inputmode="numeric" placeholder="New PIN"><button onclick="myPin()">Change PIN</button></div>`;
   $('app').innerHTML=h;}
 // At 06:00 the finished day appears in Reports and locks
